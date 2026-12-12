@@ -10,8 +10,8 @@ sounds the siren; *parar sirene* sends `0x5F`. Both were recovered by decompilin
 (`br.virtus.jfl.amiot`) — no ActiveNet version sends either. See `docs/protocol/commands.md`.
 
 So the entity map's old objection to a `siren` entity ("we can only read it") no longer holds:
-`turn_on` and `turn_off` are real commands, and the state is `PA_SIR`, the status byte that was
-already proven to follow the siren on hardware (`docs/protocol/observed-frames.md`).
+`turn_on` and `turn_off` are real commands. The state is `PanelStatus.siren_sounding`: an audible
+panic in `PA_SIR` (the active-panic byte) or a partition/fence in alarm.
 
 ⚠️ Whoever monitors the panel receives a real panic event every time this is turned on.
 """
@@ -53,7 +53,7 @@ async def async_setup_entry(
 
 
 class JflSiren(JflEntity, SirenEntity):
-    """On = audible panic (`0x5E 02`), off = stop the siren (`0x5F`), state = `PA_SIR`."""
+    """On = audible panic (`0x5E 02`), off = stop the siren (`0x5F`), state = actually sounding."""
 
     entity_description = SIREN
     _attr_supported_features = SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF
@@ -64,9 +64,21 @@ class JflSiren(JflEntity, SirenEntity):
 
     @property
     def is_on(self) -> bool | None:
-        """Whether the siren is sounding, from `PA_SIR` (status offset 120)."""
+        """Whether the siren is actually sounding — `PanelStatus.siren_sounding`.
+
+        Not simply `PA_SIR != 0`: that byte is the active *panic*, and a silent panic (panic,
+        medical, fire) sets it without sounding anything. The author saw the siren entity read
+        "on" during those on 2026-12-12; the capture shows why (`0x11`/`0x13`/`0x14` vs `0x02`).
+        """
         status = self.snapshot.status
-        return bool(status.siren) if status else None
+        return status.siren_sounding if status else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        """Which panic is running, if any, so an automation can tell fire from medical."""
+        status = self.snapshot.status
+        panic = status.active_panic if status else None
+        return {"active_panic": panic.name.lower() if panic else None}
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Send an audible panic. The panel reports it as Contact ID `1123`."""

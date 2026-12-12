@@ -208,6 +208,7 @@ def _status_diagnostics(status: PanelStatus | None) -> dict[str, Any] | None:
         "pgm": status.pgm,
         "pgm_high": status.pgm_high,
         "siren": status.siren,
+        "siren_sounding": status.siren_sounding,
         "updating": status.updating,
         "fence": {
             "raw": status.fence.raw,

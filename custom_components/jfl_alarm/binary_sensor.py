@@ -125,7 +125,7 @@ PANEL_SENSORS: tuple[JflPanelBinaryDescription, ...] = (
         # Kept as a `sound` binary sensor for existing automations; the operable `siren` entity
         # (siren.py) reads the same byte. See the entity map.
         device_class=BinarySensorDeviceClass.SOUND,
-        value_fn=lambda state: bool(state.status.siren) if state.status else None,
+        value_fn=lambda state: state.status.siren_sounding if state.status else None,
     ),
     JflPanelBinaryDescription(
         key="updating",

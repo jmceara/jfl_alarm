@@ -738,3 +738,39 @@ async def test_read_only_mode_refuses_the_siren_and_panic_buttons(
         with pytest.raises(ServiceValidationError):
             await hass.services.async_call(domain, service, {"entity_id": entity_id}, blocking=True)
     assert await _wrote_nothing(connection, hass)
+
+
+@pytest.mark.parametrize(
+    ("pa_sir", "partition", "expected", "panic"),
+    [
+        (0x11, 0x01, "off", "silent"),  # Pânico — silent
+        (0x13, 0x01, "off", "medical"),  # Emergência médica — silent
+        (0x14, 0x01, "off", "fire"),  # Incêndio — silent
+        (0x02, 0x01, "on", "audible"),  # Pânico audível
+        (0x00, 0x82, "on", None),  # zone alarm: PA_SIR stays 0, PART bit 7 set
+        (0x00, 0x01, "off", None),
+    ],
+)
+async def test_the_siren_reads_on_only_while_it_actually_sounds(
+    hass: HomeAssistant,
+    port: int,
+    connect_panel,
+    pa_sir: int,
+    partition: int,
+    expected: str,
+    panic: str | None,
+) -> None:
+    """Values from the 2026-08-08 capture. A silent panic must not show the siren as on."""
+    panel = FakePanel(serial="SIRENSTATE", siren=pa_sir)
+    panel.partitions[0] = partition
+    entry = await _writable_entry(hass, port, panel)
+    try:
+        await _bring_up(hass, entry, connect_panel, panel)
+        state = hass.states.get("siren.active_32_duo_siren_audible_panic")
+        assert state is not None
+        assert state.state == expected
+        assert state.attributes["active_panic"] == panic
+        assert hass.states.get("binary_sensor.active_32_duo_siren").state == expected
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
