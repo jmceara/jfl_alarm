@@ -168,7 +168,9 @@ class JflConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(title=f"JFL Alarm ({port})", data=data)
 
         return self.async_show_form(
-            step_id=step_id, data_schema=_hub_schema(host, port), errors=errors
+            step_id=step_id,
+            data_schema=_hub_schema(host, port),  # type: ignore[arg-type,unused-ignore]
+            errors=errors,
         )
 
     def _port_belongs_to_another_entry(self, port: int, entry: ConfigEntry) -> bool:
@@ -251,7 +253,7 @@ class JflOptionsFlow(OptionsFlow):
                 ): bool,
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(step_id="init", data_schema=schema)  # type: ignore[arg-type,unused-ignore]
 
 
 class JflPanelSubentryFlow(ConfigSubentryFlow):
@@ -331,7 +333,7 @@ class JflPanelSubentryFlow(ConfigSubentryFlow):
                 ),
             }
         )
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)  # type: ignore[arg-type,unused-ignore]
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -383,7 +385,7 @@ class JflPanelSubentryFlow(ConfigSubentryFlow):
         )
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=schema,
+            data_schema=schema,  # type: ignore[arg-type,unused-ignore]
             description_placeholders={CONF_SERIAL: str(subentry.data.get(CONF_SERIAL, ""))},
         )
 

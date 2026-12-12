@@ -95,32 +95,35 @@ _READ_EVENT_BUFFER_SCHEMA = _TARGET_SCHEMA.extend(
 def async_register_services(hass: HomeAssistant) -> None:
     """Register every service. Called once from `async_setup`, whatever entries exist."""
     hass.services.async_register(
-        DOMAIN, SERVICE_SYNC_TIME, _make_handler(hass, _sync_time), schema=_TARGET_SCHEMA
+        DOMAIN,
+        SERVICE_SYNC_TIME,
+        _make_handler(hass, _sync_time),
+        schema=_TARGET_SCHEMA,  # type: ignore[arg-type,unused-ignore]
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_REFRESH_STATUS,
         _make_handler(hass, _refresh_status),
-        schema=_TARGET_SCHEMA,
+        schema=_TARGET_SCHEMA,  # type: ignore[arg-type,unused-ignore]
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_SET_BYPASS_MASK,
         _make_handler(hass, _set_bypass_mask),
-        schema=_SET_BYPASS_MASK_SCHEMA,
+        schema=_SET_BYPASS_MASK_SCHEMA,  # type: ignore[arg-type,unused-ignore]
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_READ_PROGRAMMING,
         _make_handler(hass, _read_programming),
-        schema=_TARGET_SCHEMA,
+        schema=_TARGET_SCHEMA,  # type: ignore[arg-type,unused-ignore]
         supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_READ_EVENT_BUFFER,
         _make_handler(hass, _read_event_buffer),
-        schema=_READ_EVENT_BUFFER_SCHEMA,
+        schema=_READ_EVENT_BUFFER_SCHEMA,  # type: ignore[arg-type,unused-ignore]
         supports_response=SupportsResponse.ONLY,
     )
 

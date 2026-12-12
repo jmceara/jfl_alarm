@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 # this integration actually runs on today — 2026.8.1 included — only has `via_device`. Detected
 # once at import time rather than per call, so the two code paths below never disagree mid-run.
 try:
-    from homeassistant.helpers.device_registry import (  # type: ignore[attr-defined]
+    from homeassistant.helpers.device_registry import (  # type: ignore[attr-defined,unused-ignore]
         ChildDeviceInfo as _,  # noqa: F401
     )
 
@@ -143,7 +143,7 @@ def get_sub_device(
     """
     registry = dr.async_get(hass)
     if _HAS_CHILD_DEVICE_INFO:
-        return registry.async_get_child_device_by_identifier(  # type: ignore[attr-defined,no-any-return]
+        return registry.async_get_child_device_by_identifier(  # type: ignore[attr-defined,no-any-return,unused-ignore]
             identifier, entry_id
         )
     return registry.async_get_device(identifiers={identifier})
@@ -171,7 +171,7 @@ def _register_sub_device(
     """
     registry = dr.async_get(hass)
     if device.get("parent_device_id") is not None:
-        registry.async_get_or_create_child(  # type: ignore[attr-defined]
+        registry.async_get_or_create_child(  # type: ignore[attr-defined,unused-ignore]
             config_entry_id=entry_id,
             config_subentry_id=subentry_id,
             **device,
