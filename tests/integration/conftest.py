@@ -24,7 +24,8 @@ from unittest.mock import patch
 import pytest
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceRegistry, StateMachine
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pyjfl import PgmRecord
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -73,6 +74,94 @@ def slow_status_poll() -> Generator[None]:
     threaded through `make_entry`, because nothing about the setting is per-entry anymore.
     """
     with patch("custom_components.jfl_alarm.DEFAULT_STATUS_INTERVAL", 3600):
+        yield
+
+
+def _resolve_entity_id(states: StateMachine, entity_id: str) -> str:
+    """Map a test's short `entity_id` onto the one this Home Assistant version generated.
+
+    Home Assistant 2026.9 replaced `via_device` with real child devices (`parent_device_id`), and
+    from then on an entity on a child device (the fence, a partition, a zone) has the **parent's
+    name in its `entity_id`**: `switch.active_32_duo_electric_fence` rather than
+    `switch.electric_fence`. `device.py` supports both mechanisms at runtime, so the suite must run
+    on both too. Tests keep the short form; an id that does not exist is resolved to the single
+    entity of the same domain whose id ends in `_<object_id>`. Ambiguity is left unresolved, so a
+    wrong match fails the test instead of passing it.
+    """
+    if not isinstance(entity_id, str) or "." not in entity_id:
+        return entity_id
+    if _ORIGINAL_GET(states, entity_id) is not None:
+        return entity_id
+    domain, object_id = entity_id.split(".", 1)
+    matches = [
+        candidate
+        for candidate in states.async_entity_ids(domain)
+        if candidate.endswith(f"_{object_id}")
+    ]
+    return matches[0] if len(matches) == 1 else entity_id
+
+
+def _resolve_registry_id(registry: er.EntityRegistry, entity_id: str) -> str:
+    """The same mapping as `_resolve_entity_id`, against the entity registry.
+
+    Needed for entities that are registered but disabled by default, which never reach the state
+    machine — the per-zone connectivity sensors, for example.
+    """
+    if not isinstance(entity_id, str) or "." not in entity_id or entity_id in registry.entities:
+        return entity_id
+    domain, object_id = entity_id.split(".", 1)
+    matches = [
+        candidate
+        for candidate in registry.entities
+        if candidate.startswith(f"{domain}.") and candidate.endswith(f"_{object_id}")
+    ]
+    return matches[0] if len(matches) == 1 else entity_id
+
+
+_ORIGINAL_REGISTRY_GET = er.EntityRegistry.async_get
+_ORIGINAL_REGISTRY_UPDATE = er.EntityRegistry.async_update_entity
+_ORIGINAL_GET = StateMachine.get
+_ORIGINAL_CALL = ServiceRegistry.async_call
+
+
+@pytest.fixture(autouse=True)
+def child_device_entity_ids() -> Generator[None]:
+    """Let short `entity_id`s work on Home Assistant before and after 2026.9. See above."""
+
+    def get(self: StateMachine, entity_id: str) -> Any:  # noqa: ANN401
+        return _ORIGINAL_GET(self, _resolve_entity_id(self, entity_id))
+
+    async def async_call(
+        self: ServiceRegistry,
+        domain: str,
+        service: str,
+        service_data: Any = None,  # noqa: ANN401
+        *args: Any,  # noqa: ANN401
+        **kwargs: Any,  # noqa: ANN401
+    ) -> Any:  # noqa: ANN401
+        if isinstance(service_data, dict) and "entity_id" in service_data:
+            states = self._hass.states
+            target = service_data["entity_id"]
+            resolved = (
+                [_resolve_entity_id(states, item) for item in target]
+                if isinstance(target, list)
+                else _resolve_entity_id(states, target)
+            )
+            service_data = {**service_data, "entity_id": resolved}
+        return await _ORIGINAL_CALL(self, domain, service, service_data, *args, **kwargs)
+
+    def registry_get(self: er.EntityRegistry, entity_id: str) -> Any:  # noqa: ANN401
+        return _ORIGINAL_REGISTRY_GET(self, _resolve_registry_id(self, entity_id))
+
+    def registry_update(self: er.EntityRegistry, entity_id: str, **kwargs: Any) -> Any:  # noqa: ANN401
+        return _ORIGINAL_REGISTRY_UPDATE(self, _resolve_registry_id(self, entity_id), **kwargs)
+
+    with (
+        patch.object(StateMachine, "get", get),
+        patch.object(ServiceRegistry, "async_call", async_call),
+        patch.object(er.EntityRegistry, "async_get", registry_get),
+        patch.object(er.EntityRegistry, "async_update_entity", registry_update),
+    ):
         yield
 
 
