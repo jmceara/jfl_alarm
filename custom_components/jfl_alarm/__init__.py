@@ -79,6 +79,7 @@ PLATFORMS: Final[list[Platform]] = [
     Platform.BUTTON,
     Platform.EVENT,
     Platform.SENSOR,
+    Platform.SIREN,
     Platform.SWITCH,
 ]
 """Lives here rather than in `const.py` so that `const.py` needs no Home Assistant import: the test

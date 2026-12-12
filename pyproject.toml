@@ -46,9 +46,10 @@ ignore = [
 # The reverse-engineering tools are command-line programs: printing is the point.
 "scripts/*.py" = ["T20"]
 
-# `SwitchEntity.async_turn_on(**kwargs: Any)` is Home Assistant's signature, not ours. Narrowing the
+# `SwitchEntity`/`SirenEntity.async_turn_on(**kwargs: Any)` is Home Assistant's signature, not ours. Narrowing the
 # annotation would break the override; the alternative is a `noqa` on all four methods.
 "custom_components/jfl_alarm/switch.py" = ["ANN401"]
+"custom_components/jfl_alarm/siren.py" = ["ANN401"]
 
 # Tests are documentation as much as they are code, and two of the strict rules actively make them
 # worse. `ANN001` would have every test annotate the pytest fixtures it receives, which is noise

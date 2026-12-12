@@ -257,6 +257,15 @@
       },
       "read_programming": {
         "name": "Ler programação"
+      },
+      "panic": {
+        "name": "Pânico"
+      },
+      "medical_emergency": {
+        "name": "Emergência médica"
+      },
+      "fire": {
+        "name": "Incêndio"
       }
     },
     "event": {
@@ -429,6 +438,11 @@
       },
       "zone_bypass": {
         "name": "Inibir"
+      }
+    },
+    "siren": {
+      "panic_siren": {
+        "name": "Sirene (pânico audível)"
       }
     }
   },

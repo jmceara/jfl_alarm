@@ -682,3 +682,59 @@ async def test_arming_before_any_status_frame_is_permitted_by_default(
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
+
+
+# --- panic and siren (0x5E / 0x5F, recovered from the JFL mobile app) -------------------------
+
+
+@pytest.mark.parametrize(
+    ("domain", "service", "entity_id", "expected_cmd", "expected_type"),
+    [
+        ("siren", "turn_on", "siren.active_32_duo_siren_audible_panic", Cmd.PANIC, 0x02),
+        ("siren", "turn_off", "siren.active_32_duo_siren_audible_panic", Cmd.STOP_PANIC, None),
+        ("button", "press", "button.active_32_duo_panic", Cmd.PANIC, 0x01),
+        ("button", "press", "button.active_32_duo_medical_emergency", Cmd.PANIC, 0x03),
+        ("button", "press", "button.active_32_duo_fire", Cmd.PANIC, 0x04),
+    ],
+)
+async def test_panic_entities_send_the_app_frames(
+    hass: HomeAssistant,
+    port: int,
+    connect_panel,
+    domain: str,
+    service: str,
+    entity_id: str,
+    expected_cmd: Cmd,
+    expected_type: int | None,
+) -> None:
+    """Byte layout from the app: `7B 22 SEQ 5E TYPE ZEROS[28] K` and `7B 05 SEQ 5F K`."""
+    panel = FakePanel(serial="PANICCMD01")
+    entry = await _writable_entry(hass, port, panel)
+    try:
+        connection, _ = await _bring_up(hass, entry, connect_panel, panel)
+        await hass.services.async_call(domain, service, {"entity_id": entity_id}, blocking=True)
+        frame = await _next_command(connection)
+        assert frame.cmd == expected_cmd
+        if expected_type is None:
+            assert len(frame.raw) == 5
+        else:
+            assert len(frame.raw) == 34
+            assert frame.raw[4] == expected_type
+            assert frame.raw[5:33] == bytes(28)
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_read_only_mode_refuses_the_siren_and_panic_buttons(
+    hass: HomeAssistant, setup_entry, connect_panel, panel: FakePanel
+) -> None:
+    """A panic is a real alarm report; read-only must stop it exactly like an arm."""
+    connection, _ = await _bring_up(hass, setup_entry, connect_panel, panel)
+    for domain, service, entity_id in (
+        ("siren", "turn_on", "siren.active_32_duo_siren_audible_panic"),
+        ("button", "press", "button.active_32_duo_panic"),
+    ):
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(domain, service, {"entity_id": entity_id}, blocking=True)
+    assert await _wrote_nothing(connection, hass)

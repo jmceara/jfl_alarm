@@ -82,6 +82,20 @@
       },
       "read_programming": {
         "default": "mdi:file-download-outline"
+      },
+      "panic": {
+        "default": "mdi:alarm-light-outline"
+      },
+      "medical_emergency": {
+        "default": "mdi:medical-bag"
+      },
+      "fire": {
+        "default": "mdi:fire-alert"
+      }
+    },
+    "siren": {
+      "panic_siren": {
+        "default": "mdi:bullhorn"
       }
     }
   },

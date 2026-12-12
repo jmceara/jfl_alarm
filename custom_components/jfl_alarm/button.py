@@ -1,4 +1,4 @@
-"""Two buttons: ask the panel for a fresh status frame, and read its programming.
+"""Diagnostic buttons (status refresh, programming read) and the three silent panic buttons.
 
 Author: Jonis Maurin Ceará <jmceara AT gmail.com>
 Based on the code developed by Carlos Jose Fernandes,
@@ -9,19 +9,24 @@ changes nothing on the panel and cannot arm, disarm, bypass or switch anything. 
 integration never *writes*, not that it never speaks — and since the panel does not volunteer its
 status, refusing to ask for it would leave a read-only installation with nothing to read.
 
+**The panic buttons are commands, not reads**, so unlike the two diagnostic buttons they are
+refused in read-only mode. They are the JFL app's *Pânico*, *Emergência médica* and *Incêndio*
+(`0x5E` with type `01`/`03`/`04`). The fourth app button, *Pânico audível*, is the `siren` entity.
+
 `PARALLEL_UPDATES = 0` because pressing this queues one frame; it is not an update in the sense the
 setting is about.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from pyjfl import PanelNotConnectedError
+from pyjfl import PanelNotConnectedError, PanicType
 
 from .const import CONF_SERIAL, DOMAIN, SUBENTRY_TYPE_PANEL
 from .entity import JflEntity
@@ -47,6 +52,22 @@ READ_PROGRAMMING = ButtonEntityDescription(
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class JflPanicButtonDescription(ButtonEntityDescription):
+    """A panic button and the `PanicType` it sends."""
+
+    panic: PanicType
+
+
+PANIC_BUTTONS: tuple[JflPanicButtonDescription, ...] = (
+    JflPanicButtonDescription(key="panic", translation_key="panic", panic=PanicType.SILENT),
+    JflPanicButtonDescription(
+        key="medical_emergency", translation_key="medical_emergency", panic=PanicType.MEDICAL
+    ),
+    JflPanicButtonDescription(key="fire", translation_key="fire", panic=PanicType.FIRE),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: JflConfigEntry,
@@ -58,7 +79,11 @@ async def async_setup_entry(
             continue
         coordinator = entry.runtime_data.coordinators[str(subentry.data[CONF_SERIAL])]
         async_add_entities(
-            [JflRefreshButton(coordinator), JflReadProgrammingButton(coordinator)],
+            [
+                JflRefreshButton(coordinator),
+                JflReadProgrammingButton(coordinator),
+                *(JflPanicButton(coordinator, description) for description in PANIC_BUTTONS),
+            ],
             config_subentry_id=subentry.subentry_id,
         )
 
@@ -135,3 +160,20 @@ class JflReadProgrammingButton(JflEntity, ButtonEntity):
                 translation_key="panel_not_connected",
                 translation_placeholders={"serial": self.coordinator.serial},
             ) from err
+
+
+class JflPanicButton(JflEntity, ButtonEntity):
+    """Send one of the app's panics. ⚠️ A real panic, reported to whoever monitors the panel."""
+
+    entity_description: JflPanicButtonDescription
+
+    def __init__(
+        self, coordinator: JflPanelCoordinator, description: JflPanicButtonDescription
+    ) -> None:
+        """Create a panic button for this panel."""
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+
+    async def async_press(self) -> None:
+        """Send `0x5E` with this button's panic type. Refused in read-only mode."""
+        await self.coordinator.async_panic(self.entity_description.panic)

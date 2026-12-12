@@ -64,6 +64,7 @@ from pyjfl import (
     PanelEvent,
     PanelNotConnectedError,
     PanelStatus,
+    PanicType,
     PartitionPermissions,
     PartitionRecord,
     PartitionState,
@@ -86,9 +87,11 @@ from pyjfl import (
     build_disarm,
     build_fence_arm,
     build_fence_disarm,
+    build_panic,
     build_pgm_off,
     build_pgm_on,
     build_set_datetime,
+    build_stop_panic,
     parse_auto_arm_time,
     parse_global_zone_options,
     parse_holidays,
@@ -898,6 +901,26 @@ class JflPanelCoordinator(DataUpdateCoordinator[JflPanelState]):
         LOGGER.debug("%s: switching PGM %d %s", self.serial, number, "on" if on else "off")
         builder = build_pgm_on if on else build_pgm_off
         await self._async_command(lambda seq: builder(seq, number))
+
+    async def async_panic(self, kind: PanicType) -> None:
+        """Trigger a panic exactly as the JFL mobile app does — `0x5E`, recovered from the app.
+
+        ⚠️ **This is a real panic.** The panel reports Contact ID `1120`/`1123`/`1100`/`1110` to
+        whoever monitors it, and `PanicType.AUDIBLE` sounds the siren on the reference panel. Like
+        every command it is refused while `read_only` is on or commands are disabled. No position
+        is sent: the location field goes out as zeros, which is what the app sends without a fix.
+        """
+        LOGGER.debug("%s: sending panic %s", self.serial, kind.name)
+        await self._async_command(lambda seq: build_panic(seq, kind))
+
+    async def async_stop_panic(self) -> None:
+        """Silence the siren and end a panic — the app's *parar sirene*, `0x5F`.
+
+        Harmless when nothing is sounding, so it is safe to call from an automation that cannot
+        know; `PA_SIR` (the siren entity's state) returns to zero once it takes effect.
+        """
+        LOGGER.debug("%s: sending stop-panic (silence siren)", self.serial)
+        await self._async_command(build_stop_panic)
 
     async def async_bypass(self, zone: int, *, bypassed: bool) -> None:
         """Bypass or un-bypass one *zone*, leaving every other zone's bypass exactly as it is.
