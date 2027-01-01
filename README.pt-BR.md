@@ -276,15 +276,15 @@ aberta, e a central anulou essa zona um segundo depois.
 | `0xA3` | Active 20 Ethernet | 2 | 22 | 4 | sim | Não |
 | `0xA4` | Active 100 Bus | 16 | 99 | 16 | sim | Não |
 | `0xA5` | Active 20 Bus | 2 | 32 | 16 | sim | Não |
-| `0xA6` | Active Full 32 | 4 | 32 | 16 | não | Não |
+| `0xA6` | Active Full 32 | 4 | 32 | 16 | não | Apenas tempos de entrada e saída (firmware 800) |
 | `0xA7` | Active 20 | 2 | 32 | 4 | sim | Não |
 | `0xA8` | Active 8W | 2 | 32 | 4 | sim | Não — e veja a observação abaixo |
 | `0x4B` | M-300+ | 0 | 0 | 4 | não | Não |
 | `0x5D` | M-300 Flex | 0 | 0 | 2 | não | Não |
 
-**Só a Active 32 Duo foi testada em hardware real.** Todos os outros modelos foram implementados a
-partir da especificação da JFL e são exercitados nos testes contra um simulador, o que não é a mesma
-coisa. Se você tem uma delas, um relato — funcionando ou não — é bem-vindo.
+A Active 32 Duo foi testada em hardware real. Duas leituras da Active Full 32 com firmware
+800 confirmaram os tempos de entrada e saída. A integração mantém o aviso de modelo sem
+validação completa. Relatos sobre outras centrais são bem-vindos.
 
 A Active 8W é duplamente incerta: o próprio ActiveNet da JFL a coloca em uma **geração diferente do
 protocolo** (`0x7A`, comprimento de dois bytes), que esta integração não implementa. É provável que
@@ -367,13 +367,16 @@ está. Um detector que some do inventário fica *indisponível*, em vez de mostr
 
 ### Os tempos da central
 
-Somente a Active 32 Duo tem o mapa de tempos confirmado. Nos outros modelos, a integração
-pula esse bloco, que também contém o horário de arme automático. Sensores de tempo já
-cadastrados podem ficar indisponíveis.
+A Active 32 Duo fornece oito sensores de diagnóstico. Entrada, saída e zona inteligente
+usam segundos. Porta aberta, falta de AC e falta de linha usam minutos.
 
-Oito sensores de diagnóstico, **cada um na sua unidade** — entrada, saída e zona inteligente em
-segundos; porta aberta, falta de AC e falta de linha em minutos. Um tempo que o instalador desligou
-aparece como *desconhecido*, não como `0`.
+Na **Active Full 32 com firmware 800**, a integração mostra apenas os dois tempos de
+entrada e os dois de saída, em segundos. A leitura existente já contém esses dados.
+Eles ocupam parte do campo que a Duo usa para o nome da quarta partição, por isso a
+integração não usa esse campo para nomear a partição.
+
+Os demais modelos e versões de firmware sem mapa confirmado não fornecem tempos.
+Sensores antigos podem ficar indisponíveis. Um tempo desabilitado aparece como desconhecido.
 
 ## Instalação
 

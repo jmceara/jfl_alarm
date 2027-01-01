@@ -21,8 +21,10 @@ import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from pyjfl.protocol.programming import REGIONS, plan_region
 
 from custom_components.jfl_alarm.const import CONF_READ_ONLY, DOMAIN
+from custom_components.jfl_alarm.coordinator import _full32_delays
 from custom_components.jfl_alarm.device import get_sub_device
 from tests.integration.conftest import make_entry
 from tests.panel_sim import FakePanel
@@ -447,6 +449,117 @@ async def test_full_32_skips_unverified_timer_region(
         assert "timers" not in programming.incomplete
         assert programming.zone_name(1) == "P Frente"
         assert not coordinator.discovered.timers
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+class Full32Panel(FakePanel):
+    """Serve synthetic delays and record the exact requests received."""
+
+    requests: list[tuple[int, int]]
+    delays: bytes = bytes([65, 72, 67, 72])
+
+    def _programming_bytes(self, address: int, count: int) -> bytes:
+        self.requests.append((address, count))
+        data = super()._programming_bytes(address, count)
+        if (address, count) == REGIONS["partition_names"]:
+            return data[:-4] + self.delays
+        return data
+
+
+@pytest.mark.parametrize("length", [0, 4, 33, 36, 38, 112])
+def test_full32_reject_wrong_shape(length: int) -> None:
+    """Never infer the delay location from the last bytes of a different block."""
+    assert _full32_delays(bytes(length)) is None
+
+
+def test_full32_uninterpreted_marker() -> None:
+    """Preserve zero separately from an unverified marker."""
+    timers = _full32_delays(bytes(33) + bytes([0, 255, 31, 42]))
+    assert timers is not None
+    assert timers.entry_1_seconds == 0
+    assert timers.entry_2_seconds is None
+
+
+@pytest.mark.parametrize("firmware", ["800", "801"])
+async def test_full32_read_programming_button(
+    hass: HomeAssistant, port: int, connect_panel, firmware: str
+) -> None:
+    """Exercise the HA button and ensure no extra programming read is sent."""
+    panel = Full32Panel(
+        serial="SIMULATED1",
+        model_byte=0xA6,
+        firmware=firmware,
+        fence=0,
+        partition_names={1: "Front", 4: "SYNTH"},
+    )
+    panel.requests = []
+    entry = await _entry_for(hass, port, panel)
+    try:
+        _, coord = await _bring_up(hass, entry, connect_panel, panel)
+        (button,) = [
+            k for k in hass.states.async_entity_ids("button") if k.endswith("_read_programming")
+        ]
+        await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
+        await hass.async_block_till_done()
+        assert panel.requests == [
+            (r.address, r.count) for key in REGIONS if key != "timers" for r in plan_region(key)
+        ]
+        state = coord.programming
+        assert state.partition_name(1) == "Front"
+        assert state.auto_arm_time is None
+        durations = {
+            s.entity_id: s
+            for s in hass.states.async_all("sensor")
+            if s.attributes.get("device_class") == "duration"
+        }
+        if firmware != "800":
+            assert state.timers is None
+            assert not durations
+            return
+        assert state.partition_name(4) == ""
+        assert state.timers is not None
+        assert state.timers.autotest_interval is None
+        assert state.timers.smart_zone_seconds is None
+        assert len(durations) == 4
+        for suffix, value in zip(
+            ("entry_delay_1", "entry_delay_2", "exit_delay_1", "exit_delay_2"),
+            ("65", "72", "67", "72"),
+            strict=True,
+        ):
+            (entity,) = [s for k, s in durations.items() if k.endswith(suffix)]
+            assert entity.state == value
+            assert entity.attributes["unit_of_measurement"] == "s"
+        # Replay a second labelled read through the same HA button. The synthetic
+        # second delays now differ from each other and change in opposite directions.
+        first_requests = panel.requests.copy()
+        panel.requests.clear()
+        panel.delays = bytes([65, 79, 67, 54])
+        await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
+        await hass.async_block_till_done()
+        assert panel.requests == first_requests
+        assert coord.programming.partition_name(4) == ""
+        assert coord.programming.auto_arm_time is None
+        after = {
+            s.entity_id: s.state
+            for s in hass.states.async_all("sensor")
+            if s.attributes.get("device_class") == "duration"
+        }
+        assert after.keys() == durations.keys()
+        for suffix, expected in (
+            ("entry_delay_1", "65"),
+            ("entry_delay_2", "79"),
+            ("exit_delay_1", "67"),
+            ("exit_delay_2", "54"),
+        ):
+            assert [v for k, v in after.items() if k.endswith(suffix)] == [expected]
+        missing = coord._build_programming({}, b"", ("partition_names",))
+        assert missing.timers is None
+        coord.programming = missing
+        coord.async_update_listeners()
+        await hass.async_block_till_done()
+        assert all(hass.states.get(k).state == "unknown" for k in durations)
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()

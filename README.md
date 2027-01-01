@@ -275,15 +275,15 @@ auto-bypassed it a second later.
 | `0xA3` | Active 20 Ethernet | 2 | 22 | 4 | yes | No |
 | `0xA4` | Active 100 Bus | 16 | 99 | 16 | yes | No |
 | `0xA5` | Active 20 Bus | 2 | 32 | 16 | yes | No |
-| `0xA6` | Active Full 32 | 4 | 32 | 16 | no | No |
+| `0xA6` | Active Full 32 | 4 | 32 | 16 | no | Entry and exit delays only (firmware 800) |
 | `0xA7` | Active 20 | 2 | 32 | 4 | yes | No |
 | `0xA8` | Active 8W | 2 | 32 | 4 | yes | No — and see the note below |
 | `0x4B` | M-300+ | 0 | 0 | 4 | no | No |
 | `0x5D` | M-300 Flex | 0 | 0 | 2 | no | No |
 
-**Only the Active 32 Duo has been tested against real hardware.** Every other model is implemented
-from JFL's specification and is exercised in tests against a simulator, which is not the same thing.
-If you own one, a report either way is welcome.
+The Active 32 Duo has been tested on hardware. Two hardware reads verified the entry and
+exit delays on Active Full 32 firmware 800. The model as a whole remains unverified, so
+the integration still raises the model warning. Reports for other panels are welcome.
 
 The Active 8W is doubly uncertain: JFL's own ActiveNet software places it on a **different protocol
 generation** (`0x7A`, two-byte length) that this integration does not implement. Expect it not to
@@ -365,9 +365,12 @@ detector that drops out of the inventory reads *unavailable* rather than showing
 
 ### The panel's timers
 
-Only the Active 32 Duo has a verified timer layout. Other models skip this region, including
-the auto-arm schedule stored in the same block. Existing timer entities may become unavailable.
+The Active 32 Duo provides eight diagnostic sensors. Entry, exit and smart-zone delays
+use seconds. Open-door, mains-loss and line-loss delays use minutes.
 
-Eight diagnostic sensors, **each in its own unit** — entry, exit and the smart-zone window in
-seconds; open-door, mains-loss and line-loss in minutes. A timer the installer disabled reads
-*unknown*, not `0`.
+On **Active Full 32 firmware 800**, only the two entry and two exit delays are available,
+in seconds. The existing programming read already contains them. They overlap the Duo's
+fourth partition name, so the integration skips that name on this firmware.
+
+Other unverified models and firmware versions have no timer sensors. Previously registered
+sensors may become unavailable. A disabled delay reads as unknown.

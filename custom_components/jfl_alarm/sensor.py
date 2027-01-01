@@ -215,12 +215,15 @@ async def async_setup_entry(
         )
 
 
-TIMERS: Final[tuple[tuple[str, str, str], ...]] = (
+ENTRY_EXIT_DELAYS: Final[tuple[tuple[str, str, str], ...]] = (
     # key, attribute on `TimerSettings`, unit
     ("entry_1", "entry_1_seconds", UnitOfTime.SECONDS),
     ("entry_2", "entry_2_seconds", UnitOfTime.SECONDS),
     ("exit_1", "exit_1_seconds", UnitOfTime.SECONDS),
     ("exit_2", "exit_2_seconds", UnitOfTime.SECONDS),
+)
+TIMERS: Final[tuple[tuple[str, str, str], ...]] = (
+    *ENTRY_EXIT_DELAYS,
     ("open_door", "open_door_minutes", UnitOfTime.MINUTES),
     ("smart_zone", "smart_zone_seconds", UnitOfTime.SECONDS),
     ("ac_loss", "ac_loss_minutes", UnitOfTime.MINUTES),
@@ -243,7 +246,11 @@ def _discover_timers(coordinator: JflPanelCoordinator, state: JflPanelState) -> 
     if coordinator.programming.timers is None or coordinator.discovered.timers:
         return []
     coordinator.discovered.timers = True
-    return [JflTimerSensor(coordinator, key, field, unit) for key, field, unit in TIMERS]
+    # An unverified field should not create a sensor. A verified but disabled one
+    # still has an entity whose state is unknown.
+    is_duo = state.connection is not None and state.connection.model_byte == 0xA0
+    fields = TIMERS if is_duo else ENTRY_EXIT_DELAYS
+    return [JflTimerSensor(coordinator, key, field, unit) for key, field, unit in fields]
 
 
 class JflTimerSensor(JflEntity, SensorEntity):

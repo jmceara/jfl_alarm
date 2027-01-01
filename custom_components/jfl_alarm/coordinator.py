@@ -252,6 +252,35 @@ class JflPanelState:
         return zone is not None and zone.status is _ALERT_NIBBLES[alert]
 
 
+# Compatibility with pyjfl 0.5.0. Two labelled reads on Active Full 32 firmware
+# 800 place the four delays at the end of the existing partition-name read.
+# The Duo decoder would include them in the fourth name. Only accept that
+# exact region shape until the model-aware library decoder is released.
+_FULL32_NAMES_REGION: Final = (0x006F, 37)
+_FULL32_DELAY_OFFSET: Final = 33
+
+
+def _full32_delays(block: bytes) -> TimerSettings | None:
+    """Decode only the four observed delays. Leave 0xFF and other timers unknown."""
+    if REGIONS["partition_names"] != _FULL32_NAMES_REGION or len(block) != _FULL32_NAMES_REGION[1]:
+        return None
+    entry_1, entry_2, exit_1, exit_2 = (
+        None if value == 0xFF else value for value in block[_FULL32_DELAY_OFFSET:]
+    )
+    return TimerSettings(
+        entry_1_seconds=entry_1,
+        entry_2_seconds=entry_2,
+        exit_1_seconds=exit_1,
+        exit_2_seconds=exit_2,
+        open_door_minutes=None,
+        smart_zone_seconds=None,
+        ac_loss_minutes=None,
+        line_loss_minutes=None,
+        autotest_interval=None,
+        autotest_in_minutes=False,  # No unit applies when the interval is absent.
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class JflProgramming:
     """What the panel's programming says about itself, once it has been read.
@@ -281,7 +310,7 @@ class JflProgramming:
 
     timers: TimerSettings | None = None
     """The panel's timers, or `None` if the region is unsupported or missing.
-    Decoded 2026-08-09 from a labelled differential — see pyjfl's `protocol/programming.py`."""
+    Only entry and exit delays are verified on Active Full 32 firmware 800."""
 
     zone_options: GlobalZoneOptions | None = None
     """The panel-wide zone options, which is where **zone doubling** lives — the flag that decides
@@ -815,11 +844,29 @@ class JflPanelCoordinator(DataUpdateCoordinator[JflPanelState]):
         self, blocks: Mapping[str, bytes], checksum: bytes, missing: tuple[str, ...]
     ) -> JflProgramming:
         """Turn the raw regions into typed records, keyed by their own numbers."""
+        connection = self.data.connection
+        names = blocks.get("partition_names", b"")
+        timers = None
+        schedule = None
+        if connection is not None and connection.model_byte == 0xA0:
+            data = blocks.get("timers", b"")
+            timers = parse_timers(data, REGIONS["timers"][0])
+            schedule = parse_auto_arm_time(data, REGIONS["timers"][0])
+        elif (
+            connection is not None
+            and connection.model_byte == 0xA6
+            and connection.firmware == "800"
+        ):
+            if "partition_names" not in missing:
+                timers = _full32_delays(names)
+            # parse_partitions drops an incomplete trailing record.
+            names = names[:_FULL32_DELAY_OFFSET]
+        partitions = parse_partitions(names, REGIONS["partition_names"][0])
         return JflProgramming(
             checksum=checksum,
             read_at=dt_util.utcnow(),
             zones=self._records(blocks, "zones", parse_zones),
-            partitions=self._records(blocks, "partition_names", parse_partitions),
+            partitions={record.number: record for record in partitions},
             pgms=self._records(blocks, "pgms", parse_pgms),
             # Parsed and kept for the name and the "is a code set?" flag. The code itself never
             # leaves `parse_users`, so nothing downstream — diagnostics included — can leak one.
@@ -829,11 +876,11 @@ class JflPanelCoordinator(DataUpdateCoordinator[JflPanelState]):
                 for record in parse_wireless(blocks.get("wireless", b""), REGIONS["wireless"][0])
             },
             holidays=tuple(parse_holidays(blocks.get("holidays", b""), REGIONS["holidays"][0])),
-            timers=parse_timers(blocks.get("timers", b""), REGIONS["timers"][0]),
+            timers=timers,
             zone_options=parse_global_zone_options(
                 blocks.get("zone_options", b""), REGIONS["zone_options"][0]
             ),
-            auto_arm_time=parse_auto_arm_time(blocks.get("timers", b""), REGIONS["timers"][0]),
+            auto_arm_time=schedule,
             incomplete=missing,
         )
 
