@@ -275,3 +275,27 @@ async def test_no_battery_fitted_is_not_a_flat_battery(
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("model", "raw", "level"),
+    [(0xA6, 100, "unknown"), (0xA6, 161, "unknown"), (0xEE, 161, "unknown"), (0xA0, 161, "50")],
+)
+async def test_battery_curve_is_model_specific(
+    hass: HomeAssistant, port: int, connect_panel, model: int, raw: int, level: str
+) -> None:
+    """The same voltage only yields a percentage on the Duo. Keep the Full 32's 7.14 V."""
+    panel = FakePanel(serial="BATCURVE01", model_byte=model, battery_raw=raw)
+    entry = make_entry(port, serials=[panel.serial])
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    try:
+        await _bring_up(hass, entry, connect_panel, panel)
+        sensors = {s.entity_id: s.state for s in hass.states.async_all("sensor")}
+        assert [v for k, v in sensors.items() if k.endswith("_battery_level")] == [level]
+        (voltage,) = [v for k, v in sensors.items() if k.endswith("_battery_voltage")]
+        assert float(voltage) == pytest.approx(raw / 14, abs=0.01)
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()

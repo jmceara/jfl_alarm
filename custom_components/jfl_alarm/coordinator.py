@@ -280,7 +280,7 @@ class JflProgramming:
     """The sixteen holiday slots, in order. Decoded 2026-08-09."""
 
     timers: TimerSettings | None = None
-    """The panel's ten timers in real units, or `None` if the region did not come back.
+    """The panel's timers, or `None` if the region is unsupported or missing.
     Decoded 2026-08-09 from a labelled differential — see pyjfl's `protocol/programming.py`."""
 
     zone_options: GlobalZoneOptions | None = None
@@ -645,7 +645,12 @@ class JflPanelCoordinator(DataUpdateCoordinator[JflPanelState]):
             missing: list[str] = []
             checksum = b""
 
+            # pyjfl 0.5.0 assumes the Duo layout. On the Full 32 this block can
+            # contain text. Skip the shared timer and auto-arm read entirely.
+            connection = self.data.connection
             for region in REGIONS:
+                if region == "timers" and (connection is None or connection.model_byte != 0xA0):
+                    continue
                 data, region_checksum = await self._async_read_region(region)
                 if data is None:
                     missing.append(region)

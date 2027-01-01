@@ -10,12 +10,8 @@ is present — see `docs/development/entity-map.md`:
 
 * **No firmware, model, serial or MAC sensor.** Those are `DeviceInfo` fields. A firmware version as
   a sensor is never graphed, never automated on, and pushes the things that matter off the screen.
-* **The battery percentage is derived, optional and off by default.** The panel reports a voltage,
-  `raw / 14`, and that stays the primary sensor. A percentage is genuinely useful — Home Assistant's
-  dashboards and voice assistants understand it, and a volt reading means nothing to most people —
-  but it is an *interpretation*, so it is opt-in, linear, documented, and never the thing the
-  integration shows first. What is rejected is the `Develop-2.0` approach of undocumented buckets
-  presented as if the panel had reported them.
+* **The battery percentage is derived.** Only the Active 32 Duo has a validated 12 V curve.
+  Both sensors are enabled by default. The voltage remains the primary reading.
 
 **The fence state sensor exists because on/off cannot say everything the panel says.** `ELET` has
 five values, and "disarmed and not ready" is not "disarmed". An `ENUM` sensor is the one Home
@@ -63,7 +59,7 @@ BATTERY_FULL_VOLTS: Final = 12.5
 A sealed 12 V lead-acid battery sits near 13 V on float charge and is considered flat at about
 10.5 V; the panel's own display calls anything above 12.5 V "100%". So the mapping is linear
 between those two, clamped at both ends. It is **an interpretation of a voltage, not a reading** —
-which is why the voltage sensor stays primary and this one is disabled by default.
+so keep the voltage available even on models without a known curve.
 """
 
 
@@ -120,17 +116,14 @@ SENSORS: tuple[JflSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
         entity_category=EntityCategory.DIAGNOSTIC,
-        # **Enabled by default at the author's request (2026-08-09).** Sprint 5 shipped it off, on
-        # the grounds that it is this project's interpretation of a voltage rather than something
-        # the panel said. That is still true and still documented — but a percentage is what Home
-        # Assistant's battery cards, voice assistants and low-battery blueprints actually consume,
-        # and a diagnostic entity nobody turns on helps nobody. The voltage remains the primary
-        # sensor, and this one reports `unknown` rather than 0% when no battery is fitted.
+        # The Active Full 32 uses lithium (Manual Actives §27.4). Its reported voltage
+        # scale is unverified. Only apply the SLA curve to the Active 32 Duo.
         value_fn=lambda state: (
             _battery_percentage(state.status.battery_volts)
-            # `0` is the panel saying **no battery is fitted**, not a flat one, and mapping that to
-            # 0% would put a false alarm on the dashboard of every panel running without a battery.
-            if state.status and state.status.battery_volts > 0
+            if state.connection is not None
+            and state.connection.model_byte == 0xA0
+            and state.status is not None
+            and state.status.battery_volts > 0  # Zero means no battery fitted.
             else None
         ),
     ),

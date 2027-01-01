@@ -430,3 +430,23 @@ async def test_the_timers_become_diagnostic_sensors(
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
+
+
+async def test_full_32_skips_unverified_timer_region(
+    hass: HomeAssistant, port: int, connect_panel
+) -> None:
+    """A skipped region is unsupported, not a failed read. Other regions still work."""
+    panel = FakePanel(serial="FULLTEST01", model_byte=0xA6, **NAMED_PANEL)
+    entry = await _entry_for(hass, port, panel)
+    try:
+        _, coordinator = await _bring_up(hass, entry, connect_panel, panel)
+        programming = await coordinator.async_read_programming()
+        await hass.async_block_till_done()
+        assert programming.timers is None
+        assert programming.auto_arm_time is None
+        assert "timers" not in programming.incomplete
+        assert programming.zone_name(1) == "P Frente"
+        assert not coordinator.discovered.timers
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()

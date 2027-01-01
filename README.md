@@ -182,7 +182,7 @@ itself when the zone closes. Watch the event entities for `1573` if you need to 
 | `binary_sensor.<panel>_panel_connection` | `binary_sensor` (connectivity) | **Stays available while the panel is away** |
 | `binary_sensor.<panel>_siren` | `binary_sensor` (sound) | The siren is sounding. Read-only, so not a `siren` entity |
 | `sensor.<panel>_battery_voltage` | `sensor` (voltage) | The real voltage. The primary battery reading |
-| `sensor.<panel>_battery_level` | `sensor` (battery) | A percentage *derived* from it — 10.5 V = 0%, 12.5 V = 100%, clamped. An interpretation rather than something the panel said, so the voltage stays primary |
+| `sensor.<panel>_battery_level` | `sensor` (battery) | Active 32 Duo only, estimated linearly from 10.5 V (0%) to 12.5 V (100%), clamped. Other models including Active Full 32 report `unknown`. Both battery sensors are enabled by default. Use the reported voltage on those models. |
 | `sensor.<panel>_last_connected` · `_last_seen` · `_last_event` | `sensor` (timestamp) | The first two stay readable while the panel is away — that is when they matter |
 | `event.<panel>_panel_events` · `event.partition_N_events` | `event` | Every Contact ID event, panel-wide and per partition |
 | `button.<panel>_refresh_status` | `button` | Ask the panel for a status frame now |
@@ -364,6 +364,9 @@ the enrolment table says a zone *has* a radio device, the inventory says what co
 detector that drops out of the inventory reads *unavailable* rather than showing a stale signal.
 
 ### The panel's timers
+
+Only the Active 32 Duo has a verified timer layout. Other models skip this region, including
+the auto-arm schedule stored in the same block. Existing timer entities may become unavailable.
 
 Eight diagnostic sensors, **each in its own unit** — entry, exit and the smart-zone window in
 seconds; open-door, mains-loss and line-loss in minutes. A timer the installer disabled reads
