@@ -21,8 +21,10 @@ import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from pyjfl.protocol.programming import REGIONS, plan_region
 
 from custom_components.jfl_alarm.const import CONF_READ_ONLY, DOMAIN
+from custom_components.jfl_alarm.coordinator import _full32_delays
 from custom_components.jfl_alarm.device import get_sub_device
 from tests.integration.conftest import make_entry
 from tests.panel_sim import FakePanel
@@ -427,6 +429,180 @@ async def test_the_timers_become_diagnostic_sensors(
         assert open_door is not None
         assert entry_1.attributes["unit_of_measurement"] == "s"
         assert open_door.attributes["unit_of_measurement"] == "min"
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_full_32_skips_unverified_timer_region(
+    hass: HomeAssistant, port: int, connect_panel
+) -> None:
+    """A skipped region is unsupported, not a failed read. Other regions still work."""
+    panel = FakePanel(serial="FULLTEST01", model_byte=0xA6, **NAMED_PANEL)
+    entry = await _entry_for(hass, port, panel)
+    try:
+        _, coordinator = await _bring_up(hass, entry, connect_panel, panel)
+        programming = await coordinator.async_read_programming()
+        await hass.async_block_till_done()
+        assert programming.timers is None
+        assert programming.auto_arm_time is None
+        assert "timers" not in programming.incomplete
+        assert programming.zone_name(1) == "P Frente"
+        assert not coordinator.discovered.timers
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+class Full32Panel(FakePanel):
+    """Serve synthetic delays and record the exact requests received."""
+
+    requests: list[tuple[int, int]]
+    change_checksum: bool = False
+
+    def programming(self, address: int, count: int) -> bytes:
+        """Simulate a programming revision between the two timer replies."""
+        if self.change_checksum and address == 0x0094:
+            self.checksum = b"AB"
+        return super().programming(address, count)
+
+    extra: bytes = bytes([11, 82, 91, 13])
+    delays: bytes = bytes([65, 72, 67, 72])
+
+    def _programming_bytes(self, address: int, count: int) -> bytes:
+        self.requests.append((address, count))
+        if (address, count) == (0x0094, 4):
+            return self.extra
+        data = super()._programming_bytes(address, count)
+        if (address, count) == REGIONS["partition_names"]:
+            return data[:-4] + self.delays
+        return data
+
+
+@pytest.mark.parametrize("length", [0, 4, 33, 36, 38, 112])
+def test_full32_reject_wrong_shape(length: int) -> None:
+    """Never infer the delay location from the last bytes of a different block."""
+    assert _full32_delays(bytes(length)) is None
+
+
+def test_full32_uninterpreted_marker() -> None:
+    """Preserve zero separately from an unverified marker."""
+    timers = _full32_delays(bytes(33) + bytes([0, 255, 31, 42]))
+    assert timers is not None
+    assert timers.entry_1_seconds == 0
+    assert timers.entry_2_seconds is None
+    for extra in (b"", bytes(3), bytes(6), bytes([255, 255, 77, 255])):
+        partial = _full32_delays(bytes(37), extra)
+        assert partial is not None
+        assert partial.entry_1_seconds == 0
+        assert partial.open_door_minutes is None
+        assert partial.smart_zone_seconds is None
+        assert partial.ac_loss_minutes is None
+
+
+@pytest.mark.parametrize("firmware", ["800", "801"])
+async def test_full32_read_programming_button(
+    hass: HomeAssistant, port: int, connect_panel, firmware: str
+) -> None:
+    """Exercise the HA button and verify the exact model-specific request plan."""
+    panel = Full32Panel(
+        serial="SIMULATED1",
+        model_byte=0xA6,
+        firmware=firmware,
+        fence=0,
+        partition_names={1: "Front", 4: "SYNTH"},
+    )
+    panel.requests = []
+    entry = await _entry_for(hass, port, panel)
+    try:
+        _, coord = await _bring_up(hass, entry, connect_panel, panel)
+        (button,) = [
+            k for k in hass.states.async_entity_ids("button") if k.endswith("_read_programming")
+        ]
+        await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
+        await hass.async_block_till_done()
+        expected_requests = []
+        for key in REGIONS:
+            if key != "timers":
+                expected_requests.extend((r.address, r.count) for r in plan_region(key))
+            elif firmware == "800":
+                expected_requests.append((0x0094, 4))
+        assert panel.requests == expected_requests
+        state = coord.programming
+        assert state.partition_name(1) == "Front"
+        assert state.auto_arm_time is None
+        durations = {
+            s.entity_id: s
+            for s in hass.states.async_all("sensor")
+            if s.attributes.get("device_class") == "duration"
+        }
+        if firmware != "800":
+            assert state.timers is None
+            assert not durations
+            return
+        assert state.partition_name(4) == ""
+        assert state.timers is not None
+        assert state.timers.autotest_interval is None
+        assert state.timers.line_loss_minutes is None
+        assert len(durations) == 7
+        for suffix, value, unit in (
+            ("open_door_time", "11", "min"),
+            ("smart_zone_window", "82", "s"),
+            ("mains_loss_delay", "13", "min"),
+        ):
+            (entity,) = [s for k, s in durations.items() if k.endswith(suffix)]
+            assert entity.state == value
+            assert entity.attributes["unit_of_measurement"] == unit
+        for suffix, value in zip(
+            ("entry_delay_1", "entry_delay_2", "exit_delay_1", "exit_delay_2"),
+            ("65", "72", "67", "72"),
+            strict=True,
+        ):
+            (entity,) = [s for k, s in durations.items() if k.endswith(suffix)]
+            assert entity.state == value
+            assert entity.attributes["unit_of_measurement"] == "s"
+        # Replay a second labelled read through the same HA button. The synthetic
+        # second delays now differ from each other and change in opposite directions.
+        first_requests = panel.requests.copy()
+        panel.requests.clear()
+        panel.delays = bytes([65, 79, 67, 54])
+        panel.extra = bytes([14, 87, 91, 16])
+        await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
+        await hass.async_block_till_done()
+        assert panel.requests == first_requests
+        assert coord.programming.partition_name(4) == ""
+        assert coord.programming.auto_arm_time is None
+        after = {
+            s.entity_id: s.state
+            for s in hass.states.async_all("sensor")
+            if s.attributes.get("device_class") == "duration"
+        }
+        assert after.keys() == durations.keys()
+        for suffix, expected in (
+            ("entry_delay_1", "65"),
+            ("entry_delay_2", "79"),
+            ("exit_delay_1", "67"),
+            ("exit_delay_2", "54"),
+            ("open_door_time", "14"),
+            ("smart_zone_window", "87"),
+            ("mains_loss_delay", "16"),
+        ):
+            assert [v for k, v in after.items() if k.endswith(suffix)] == [expected]
+        panel.change_checksum = True
+        await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
+        await hass.async_block_till_done()
+        partial = coord.programming.timers
+        assert partial is not None
+        assert partial.entry_2_seconds == 79
+        assert partial.open_door_minutes is None
+        assert partial.smart_zone_seconds is None
+        assert partial.ac_loss_minutes is None
+        missing = coord._build_programming({}, b"", ("partition_names",))
+        assert missing.timers is None
+        coord.programming = missing
+        coord.async_update_listeners()
+        await hass.async_block_till_done()
+        assert all(hass.states.get(k).state == "unknown" for k in durations)
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()

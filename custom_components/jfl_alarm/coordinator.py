@@ -252,6 +252,43 @@ class JflPanelState:
         return zone is not None and zone.status is _ALERT_NIBBLES[alert]
 
 
+# Compatibility with pyjfl 0.5.0. Two labelled reads on Active Full 32 firmware
+# 800 place the four delays at the end of the existing partition-name read.
+# The Duo decoder would include them in the fourth name. Only accept that
+# exact region shape until the model-aware library decoder is released.
+_FULL32_NAMES_REGION: Final = (0x006F, 37)
+_FULL32_DELAY_OFFSET: Final = 33
+_FULL32_EXTRA: Final = ReadRequest(0x0094, 4)
+
+
+def _full32_delays(block: bytes, extra: bytes = b"") -> TimerSettings | None:
+    """Keep the four delays even when the separate timer read is missing."""
+    if REGIONS["partition_names"] != _FULL32_NAMES_REGION or len(block) != _FULL32_NAMES_REGION[1]:
+        return None
+    entry_1, entry_2, exit_1, exit_2 = (
+        None if value == 0xFF else value for value in block[_FULL32_DELAY_OFFSET:]
+    )
+
+    def field(index: int) -> int | None:
+        if len(extra) != _FULL32_EXTRA.count or extra[index] == 0xFF:
+            return None
+        return extra[index]
+
+    return TimerSettings(
+        entry_1_seconds=entry_1,
+        entry_2_seconds=entry_2,
+        exit_1_seconds=exit_1,
+        exit_2_seconds=exit_2,
+        open_door_minutes=field(0),
+        smart_zone_seconds=field(1),
+        # Byte 2 remains unidentified. Full 32 has no telephone-line timer.
+        ac_loss_minutes=field(3),
+        line_loss_minutes=None,
+        autotest_interval=None,
+        autotest_in_minutes=False,  # No unit applies when the interval is absent.
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class JflProgramming:
     """What the panel's programming says about itself, once it has been read.
@@ -280,8 +317,8 @@ class JflProgramming:
     """The sixteen holiday slots, in order. Decoded 2026-08-09."""
 
     timers: TimerSettings | None = None
-    """The panel's ten timers in real units, or `None` if the region did not come back.
-    Decoded 2026-08-09 from a labelled differential — see pyjfl's `protocol/programming.py`."""
+    """The panel's timers, or `None` if the region is unsupported or missing.
+    Full 32 firmware 800 has four delays plus three timers in a separate read."""
 
     zone_options: GlobalZoneOptions | None = None
     """The panel-wide zone options, which is where **zone doubling** lives — the flag that decides
@@ -645,8 +682,28 @@ class JflPanelCoordinator(DataUpdateCoordinator[JflPanelState]):
             missing: list[str] = []
             checksum = b""
 
+            # pyjfl 0.5.0 assumes the Duo layout. On the Full 32 this block can
+            # contain text. Skip the shared timer and auto-arm read entirely.
+            connection = self.data.connection
+            names_checksum = b""
             for region in REGIONS:
+                if region == "timers" and (connection is None or connection.model_byte != 0xA0):
+                    if (
+                        connection is None
+                        or connection.model_byte != 0xA6
+                        or connection.firmware != "800"
+                        or len(blocks.get("partition_names", b"")) != _FULL32_NAMES_REGION[1]
+                        or not names_checksum
+                    ):
+                        continue
+                    region = "full32_extra"
                 data, region_checksum = await self._async_read_region(region)
+                if region == "partition_names":
+                    names_checksum = region_checksum
+                if region == "full32_extra" and (
+                    region_checksum != names_checksum or len(data or b"") != _FULL32_EXTRA.count
+                ):
+                    data = None
                 if data is None:
                     missing.append(region)
                     continue
@@ -745,7 +802,8 @@ class JflPanelCoordinator(DataUpdateCoordinator[JflPanelState]):
         """Read one named region, returning its bytes and the `KP` the panel reported with them."""
         assembled = bytearray()
         checksum = b""
-        for request in plan_region(region):
+        requests = [_FULL32_EXTRA] if region == "full32_extra" else plan_region(region)
+        for request in requests:
             block = await self._async_read_block(request)
             if block is None:
                 return None, checksum
@@ -810,11 +868,29 @@ class JflPanelCoordinator(DataUpdateCoordinator[JflPanelState]):
         self, blocks: Mapping[str, bytes], checksum: bytes, missing: tuple[str, ...]
     ) -> JflProgramming:
         """Turn the raw regions into typed records, keyed by their own numbers."""
+        connection = self.data.connection
+        names = blocks.get("partition_names", b"")
+        timers = None
+        schedule = None
+        if connection is not None and connection.model_byte == 0xA0:
+            data = blocks.get("timers", b"")
+            timers = parse_timers(data, REGIONS["timers"][0])
+            schedule = parse_auto_arm_time(data, REGIONS["timers"][0])
+        elif (
+            connection is not None
+            and connection.model_byte == 0xA6
+            and connection.firmware == "800"
+        ):
+            if "partition_names" not in missing:
+                timers = _full32_delays(names, blocks.get("full32_extra", b""))
+            # parse_partitions drops an incomplete trailing record.
+            names = names[:_FULL32_DELAY_OFFSET]
+        partitions = parse_partitions(names, REGIONS["partition_names"][0])
         return JflProgramming(
             checksum=checksum,
             read_at=dt_util.utcnow(),
             zones=self._records(blocks, "zones", parse_zones),
-            partitions=self._records(blocks, "partition_names", parse_partitions),
+            partitions={record.number: record for record in partitions},
             pgms=self._records(blocks, "pgms", parse_pgms),
             # Parsed and kept for the name and the "is a code set?" flag. The code itself never
             # leaves `parse_users`, so nothing downstream — diagnostics included — can leak one.
@@ -824,11 +900,11 @@ class JflPanelCoordinator(DataUpdateCoordinator[JflPanelState]):
                 for record in parse_wireless(blocks.get("wireless", b""), REGIONS["wireless"][0])
             },
             holidays=tuple(parse_holidays(blocks.get("holidays", b""), REGIONS["holidays"][0])),
-            timers=parse_timers(blocks.get("timers", b""), REGIONS["timers"][0]),
+            timers=timers,
             zone_options=parse_global_zone_options(
                 blocks.get("zone_options", b""), REGIONS["zone_options"][0]
             ),
-            auto_arm_time=parse_auto_arm_time(blocks.get("timers", b""), REGIONS["timers"][0]),
+            auto_arm_time=schedule,
             incomplete=missing,
         )
 

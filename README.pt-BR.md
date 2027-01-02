@@ -182,7 +182,7 @@ lista manual, e ela se desfaz quando a zona fecha. Acompanhe as entidades de eve
 | `binary_sensor.<central>_conexao` | `binary_sensor` (connectivity) | **Continua disponível com a central fora do ar** |
 | `binary_sensor.<central>_sirene` | `binary_sensor` (sound) | A sirene está tocando. É só leitura, por isso não é uma entidade `siren` |
 | `sensor.<central>_tensao_da_bateria` | `sensor` (voltage) | A tensão real. É a leitura principal da bateria |
-| `sensor.<central>_nivel_da_bateria` | `sensor` (battery) | Uma porcentagem *derivada* dela — 10,5 V = 0%, 12,5 V = 100%, com limite nas pontas. É interpretação, não algo que a central disse, então a tensão continua sendo a principal |
+| `sensor.<central>_nivel_da_bateria` | `sensor` (battery) | Estimativa linear limitada a 0% (10,5 V) e 100% (12,5 V) na Active 32 Duo. Nos demais modelos, incluindo a Active Full 32, o nível fica `unknown`. Os dois sensores vêm habilitados por padrão. Consulte a tensão informada pela central. |
 | `sensor.<central>_ultima_conexao` · `_ultima_comunicacao` · `_ultimo_evento` | `sensor` (timestamp) | Os dois primeiros continuam legíveis com a central fora do ar — que é justamente quando importam |
 | `event.<central>_eventos_da_central` · `event.particao_N_eventos` | `event` | Todos os eventos Contact ID, da central inteira e por partição |
 | `button.<central>_atualizar_status` | `button` | Pede um quadro de status à central agora |
@@ -276,15 +276,15 @@ aberta, e a central anulou essa zona um segundo depois.
 | `0xA3` | Active 20 Ethernet | 2 | 22 | 4 | sim | Não |
 | `0xA4` | Active 100 Bus | 16 | 99 | 16 | sim | Não |
 | `0xA5` | Active 20 Bus | 2 | 32 | 16 | sim | Não |
-| `0xA6` | Active Full 32 | 4 | 32 | 16 | não | Não |
+| `0xA6` | Active Full 32 | 4 | 32 | 16 | não | Sete tempos (firmware 800) |
 | `0xA7` | Active 20 | 2 | 32 | 4 | sim | Não |
 | `0xA8` | Active 8W | 2 | 32 | 4 | sim | Não — e veja a observação abaixo |
 | `0x4B` | M-300+ | 0 | 0 | 4 | não | Não |
 | `0x5D` | M-300 Flex | 0 | 0 | 2 | não | Não |
 
-**Só a Active 32 Duo foi testada em hardware real.** Todos os outros modelos foram implementados a
-partir da especificação da JFL e são exercitados nos testes contra um simulador, o que não é a mesma
-coisa. Se você tem uma delas, um relato — funcionando ou não — é bem-vindo.
+A Active 32 Duo foi testada em hardware real. Leituras da Active Full 32 com firmware
+800 confirmaram sete tempos. A integração mantém o aviso de modelo sem
+validação completa. Relatos sobre outras centrais são bem-vindos.
 
 A Active 8W é duplamente incerta: o próprio ActiveNet da JFL a coloca em uma **geração diferente do
 protocolo** (`0x7A`, comprimento de dois bytes), que esta integração não implementa. É provável que
@@ -367,9 +367,20 @@ está. Um detector que some do inventário fica *indisponível*, em vez de mostr
 
 ### Os tempos da central
 
-Oito sensores de diagnóstico, **cada um na sua unidade** — entrada, saída e zona inteligente em
-segundos; porta aberta, falta de AC e falta de linha em minutos. Um tempo que o instalador desligou
-aparece como *desconhecido*, não como `0`.
+A Active 32 Duo fornece oito sensores de diagnóstico. Entrada, saída e zona inteligente
+usam segundos. Porta aberta, falta de AC e falta de linha usam minutos.
+
+Na **Active Full 32 com firmware 800**, os dois tempos de entrada e os dois de saída,
+em segundos, ocupam parte do campo que a Duo usa para o nome da quarta partição.
+A integração ignora esse nome. Uma leitura adicional de quatro bytes fornece os
+tempos de porta aberta (minutos), zona inteligente (segundos) e falta de AC (minutos).
+Se a resposta faltar ou o checksum da programação mudar, esses três sensores ficam
+com estado desconhecido. O [manual da JFL](https://jflalarmes.com.br/wp-content/uploads/2024/05/manual-actives-rev17.pdf#page=119)
+indica que o tempo de falta de linha telefônica não se aplica a esse modelo.
+O intervalo do autoteste ainda não foi confirmado.
+
+Os demais modelos e versões de firmware sem mapa confirmado não fornecem tempos.
+Sensores antigos podem ficar indisponíveis. Um tempo desabilitado aparece como desconhecido.
 
 ## Instalação
 
