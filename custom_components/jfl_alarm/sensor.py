@@ -222,11 +222,14 @@ ENTRY_EXIT_DELAYS: Final[tuple[tuple[str, str, str], ...]] = (
     ("exit_1", "exit_1_seconds", UnitOfTime.SECONDS),
     ("exit_2", "exit_2_seconds", UnitOfTime.SECONDS),
 )
-TIMERS: Final[tuple[tuple[str, str, str], ...]] = (
+FULL32_TIMERS: Final[tuple[tuple[str, str, str], ...]] = (
     *ENTRY_EXIT_DELAYS,
     ("open_door", "open_door_minutes", UnitOfTime.MINUTES),
     ("smart_zone", "smart_zone_seconds", UnitOfTime.SECONDS),
     ("ac_loss", "ac_loss_minutes", UnitOfTime.MINUTES),
+)
+TIMERS: Final[tuple[tuple[str, str, str], ...]] = (
+    *FULL32_TIMERS,
     ("line_loss", "line_loss_minutes", UnitOfTime.MINUTES),
 )
 """The panel's programmed timers, as diagnostic sensors.
@@ -249,7 +252,7 @@ def _discover_timers(coordinator: JflPanelCoordinator, state: JflPanelState) -> 
     # An unverified field should not create a sensor. A verified but disabled one
     # still has an entity whose state is unknown.
     is_duo = state.connection is not None and state.connection.model_byte == 0xA0
-    fields = TIMERS if is_duo else ENTRY_EXIT_DELAYS
+    fields = TIMERS if is_duo else FULL32_TIMERS
     return [JflTimerSensor(coordinator, key, field, unit) for key, field, unit in fields]
 
 

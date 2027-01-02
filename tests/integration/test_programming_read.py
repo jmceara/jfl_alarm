@@ -458,10 +458,21 @@ class Full32Panel(FakePanel):
     """Serve synthetic delays and record the exact requests received."""
 
     requests: list[tuple[int, int]]
+    change_checksum: bool = False
+
+    def programming(self, address: int, count: int) -> bytes:
+        """Simulate a programming revision between the two timer replies."""
+        if self.change_checksum and address == 0x0094:
+            self.checksum = b"AB"
+        return super().programming(address, count)
+
+    extra: bytes = bytes([11, 82, 91, 13])
     delays: bytes = bytes([65, 72, 67, 72])
 
     def _programming_bytes(self, address: int, count: int) -> bytes:
         self.requests.append((address, count))
+        if (address, count) == (0x0094, 4):
+            return self.extra
         data = super()._programming_bytes(address, count)
         if (address, count) == REGIONS["partition_names"]:
             return data[:-4] + self.delays
@@ -480,13 +491,20 @@ def test_full32_uninterpreted_marker() -> None:
     assert timers is not None
     assert timers.entry_1_seconds == 0
     assert timers.entry_2_seconds is None
+    for extra in (b"", bytes(3), bytes(6), bytes([255, 255, 77, 255])):
+        partial = _full32_delays(bytes(37), extra)
+        assert partial is not None
+        assert partial.entry_1_seconds == 0
+        assert partial.open_door_minutes is None
+        assert partial.smart_zone_seconds is None
+        assert partial.ac_loss_minutes is None
 
 
 @pytest.mark.parametrize("firmware", ["800", "801"])
 async def test_full32_read_programming_button(
     hass: HomeAssistant, port: int, connect_panel, firmware: str
 ) -> None:
-    """Exercise the HA button and ensure no extra programming read is sent."""
+    """Exercise the HA button and verify the exact model-specific request plan."""
     panel = Full32Panel(
         serial="SIMULATED1",
         model_byte=0xA6,
@@ -503,9 +521,13 @@ async def test_full32_read_programming_button(
         ]
         await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
         await hass.async_block_till_done()
-        assert panel.requests == [
-            (r.address, r.count) for key in REGIONS if key != "timers" for r in plan_region(key)
-        ]
+        expected_requests = []
+        for key in REGIONS:
+            if key != "timers":
+                expected_requests.extend((r.address, r.count) for r in plan_region(key))
+            elif firmware == "800":
+                expected_requests.append((0x0094, 4))
+        assert panel.requests == expected_requests
         state = coord.programming
         assert state.partition_name(1) == "Front"
         assert state.auto_arm_time is None
@@ -521,8 +543,16 @@ async def test_full32_read_programming_button(
         assert state.partition_name(4) == ""
         assert state.timers is not None
         assert state.timers.autotest_interval is None
-        assert state.timers.smart_zone_seconds is None
-        assert len(durations) == 4
+        assert state.timers.line_loss_minutes is None
+        assert len(durations) == 7
+        for suffix, value, unit in (
+            ("open_door_time", "11", "min"),
+            ("smart_zone_window", "82", "s"),
+            ("mains_loss_delay", "13", "min"),
+        ):
+            (entity,) = [s for k, s in durations.items() if k.endswith(suffix)]
+            assert entity.state == value
+            assert entity.attributes["unit_of_measurement"] == unit
         for suffix, value in zip(
             ("entry_delay_1", "entry_delay_2", "exit_delay_1", "exit_delay_2"),
             ("65", "72", "67", "72"),
@@ -536,6 +566,7 @@ async def test_full32_read_programming_button(
         first_requests = panel.requests.copy()
         panel.requests.clear()
         panel.delays = bytes([65, 79, 67, 54])
+        panel.extra = bytes([14, 87, 91, 16])
         await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
         await hass.async_block_till_done()
         assert panel.requests == first_requests
@@ -552,8 +583,20 @@ async def test_full32_read_programming_button(
             ("entry_delay_2", "79"),
             ("exit_delay_1", "67"),
             ("exit_delay_2", "54"),
+            ("open_door_time", "14"),
+            ("smart_zone_window", "87"),
+            ("mains_loss_delay", "16"),
         ):
             assert [v for k, v in after.items() if k.endswith(suffix)] == [expected]
+        panel.change_checksum = True
+        await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
+        await hass.async_block_till_done()
+        partial = coord.programming.timers
+        assert partial is not None
+        assert partial.entry_2_seconds == 79
+        assert partial.open_door_minutes is None
+        assert partial.smart_zone_seconds is None
+        assert partial.ac_loss_minutes is None
         missing = coord._build_programming({}, b"", ("partition_names",))
         assert missing.timers is None
         coord.programming = missing

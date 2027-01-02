@@ -275,14 +275,14 @@ auto-bypassed it a second later.
 | `0xA3` | Active 20 Ethernet | 2 | 22 | 4 | yes | No |
 | `0xA4` | Active 100 Bus | 16 | 99 | 16 | yes | No |
 | `0xA5` | Active 20 Bus | 2 | 32 | 16 | yes | No |
-| `0xA6` | Active Full 32 | 4 | 32 | 16 | no | Entry and exit delays only (firmware 800) |
+| `0xA6` | Active Full 32 | 4 | 32 | 16 | no | Seven timers (firmware 800) |
 | `0xA7` | Active 20 | 2 | 32 | 4 | yes | No |
 | `0xA8` | Active 8W | 2 | 32 | 4 | yes | No — and see the note below |
 | `0x4B` | M-300+ | 0 | 0 | 4 | no | No |
 | `0x5D` | M-300 Flex | 0 | 0 | 2 | no | No |
 
-The Active 32 Duo has been tested on hardware. Two hardware reads verified the entry and
-exit delays on Active Full 32 firmware 800. The model as a whole remains unverified, so
+The Active 32 Duo has been tested on hardware. Hardware observations verified seven
+timers on Active Full 32 firmware 800. The model as a whole remains unverified, so
 the integration still raises the model warning. Reports for other panels are welcome.
 
 The Active 8W is doubly uncertain: JFL's own ActiveNet software places it on a **different protocol
@@ -368,9 +368,12 @@ detector that drops out of the inventory reads *unavailable* rather than showing
 The Active 32 Duo provides eight diagnostic sensors. Entry, exit and smart-zone delays
 use seconds. Open-door, mains-loss and line-loss delays use minutes.
 
-On **Active Full 32 firmware 800**, only the two entry and two exit delays are available,
-in seconds. The existing programming read already contains them. They overlap the Duo's
-fourth partition name, so the integration skips that name on this firmware.
+On **Active Full 32 firmware 800**, the two entry and two exit delays (seconds) overlap
+the Duo's fourth partition name, so the integration skips that name. One four-byte
+read adds open door (minutes), Smart Zone (seconds) and AC loss (minutes). A missing
+reply or a programming checksum mismatch leaves these three sensors unknown.
+The [JFL manual, appendix on programming addresses](https://jflalarmes.com.br/wp-content/uploads/2024/05/manual-actives-rev17.pdf#page=119)
+excludes Full 32 from telephone-line loss timing. Self-test remains unverified.
 
 Other unverified models and firmware versions have no timer sensors. Previously registered
 sensors may become unavailable. A disabled delay reads as unknown.
